@@ -1,0 +1,14 @@
+[
+  {
+    "id": "living-room",
+    "name": "Living Room",
+    "ip": "192.168.1.10",
+    "enabled": true
+  },
+  {
+    "id": "kitchen",
+    "name": "Kitchen",
+    "ip": "192.168.1.11",
+    "enabled": true
+  }
+]

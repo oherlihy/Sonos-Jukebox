@@ -1,0 +1,12 @@
+[
+  {
+    "id": "example-song",
+    "title": "Example Song",
+    "artist": "Example Artist",
+    "type": "favorite",
+    "favorite_title": "Example Song",
+    "image_url": "",
+    "color": "#2f6fa3",
+    "enabled": true
+  }
+]

@@ -1,0 +1,23 @@
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local runtime data and private home config
+data/rooms.json
+data/settings.json
+data/play_counts.json
+data/approved_songs.json
+
+# Local/generated media
+static/header/
+static/covers/
+tmp/
+
+# Environment files
+.env
+.env.*
+!.env.example

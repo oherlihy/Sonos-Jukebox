@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ app_title }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}?v=20260616-jukebox" type="image/svg+xml">
+  <link rel="alternate icon" href="{{ url_for('favicon_ico') }}?v=20260616-jukebox" sizes="any">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}?v=20260616-jukebox">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=20260616-play-counts">
+</head>
+<body>
+  <main class="app-shell">
+    <section class="top-band" aria-label="{{ app_title }}">
+      <h1 class="sr-only">{{ app_title }}</h1>
+      {% if header_image %}
+      <img class="header-art" src="{{ header_image }}" alt="{{ app_title }}">
+      {% else %}
+      <div class="header-art text-header" aria-hidden="true">
+        <span>{{ app_title }}</span>
+      </div>
+      {% endif %}
+      <label class="header-room-field">
+        <span class="sr-only">Room</span>
+        <span class="room-dot" aria-hidden="true"></span>
+        <span id="roomSelectLabel" class="room-name">{{ default_room_name }}</span>
+        <span class="room-caret" aria-hidden="true"></span>
+        <select id="roomSelect" aria-label="Room">
+          {% for room in rooms %}
+          <option value="{{ room.id }}" {% if room.id == default_room_id %}selected{% endif %}>{{ room.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </section>
+
+    <section class="now-playing no-art" aria-live="polite">
+      <img id="albumArt" src="" alt="" hidden>
+      <div class="now-copy">
+        <p class="label">Now Playing</p>
+        <h2 id="nowTitle">Checking speaker...</h2>
+        <p id="nowArtist"></p>
+      </div>
+      <div class="transport">
+        <button type="button" class="icon-button" data-control="play" aria-label="Play">▶</button>
+        <button type="button" class="icon-button" data-control="pause" aria-label="Pause">Ⅱ</button>
+        <button type="button" class="icon-button" data-control="stop" aria-label="Stop">■</button>
+      </div>
+    </section>
+
+    <section class="control-panel">
+      <div class="volume-row">
+        <span class="control-label">Volume</span>
+        <input id="volumeSlider" type="range" min="{{ volume_min }}" max="{{ volume_max }}" value="{{ volume_default }}">
+        <span id="volumeValue">{{ volume_default }}</span>
+      </div>
+    </section>
+
+    <section id="songGrid" class="song-grid" aria-label="Approved songs">
+      {% for song in songs %}
+      <button
+        type="button"
+        class="song-tile"
+        data-song-id="{{ song.id }}"
+        style="--song-color: {{ song.color }}; --song-image: url('{{ song.image_url }}')"
+      >
+        <span class="art-wrap">
+          <img class="song-art" src="{{ song.image_url }}" alt="">
+          <span class="play-glyph">▶</span>
+        </span>
+        <span class="song-copy">
+          <span class="song-title">{{ song.title }}</span>
+          <span class="song-artist">{{ song.artist }}</span>
+          <span class="song-count">{{ song.play_count }} {{ "play" if song.play_count == 1 else "plays" }}</span>
+        </span>
+      </button>
+      {% endfor %}
+    </section>
+
+    <p id="toast" class="toast" role="status" hidden></p>
+  </main>
+
+  <script>
+    const toast = document.getElementById("toast");
+    const nowTitle = document.getElementById("nowTitle");
+    const nowArtist = document.getElementById("nowArtist");
+    const albumArt = document.getElementById("albumArt");
+    const nowPlaying = document.querySelector(".now-playing");
+    const roomSelect = document.getElementById("roomSelect");
+    const roomSelectLabel = document.getElementById("roomSelectLabel");
+    const volumeSlider = document.getElementById("volumeSlider");
+    const volumeValue = document.getElementById("volumeValue");
+    const songGrid = document.getElementById("songGrid");
+    const roomStorageKey = "jukeboxRoom:v2";
+    localStorage.removeItem("jukeboxRoom");
+    const savedRoom = localStorage.getItem(roomStorageKey);
+
+    if (savedRoom && [...roomSelect.options].some((option) => option.value === savedRoom)) {
+      roomSelect.value = savedRoom;
+    }
+    roomSelectLabel.textContent = roomSelect.selectedOptions[0].textContent;
+
+    let toastTimer = null;
+
+    function currentRoom() {
+      return roomSelect.value;
+    }
+
+    function statusURL() {
+      const params = new URLSearchParams({ room: currentRoom() });
+      return `/api/status?${params.toString()}`;
+    }
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.hidden = true;
+      }, 3200);
+    }
+
+    function updateStatus(status) {
+      if (!status || !status.ok) {
+        nowTitle.textContent = "Speaker unavailable";
+        nowArtist.textContent = status && status.error ? status.error : "";
+        return;
+      }
+
+      const track = status.nowPlaying || {};
+      nowTitle.textContent = track.title || (status.state === "STOPPED" ? "Stopped" : "Ready");
+      nowArtist.textContent = track.artist || track.album || status.state || "";
+
+      if (status.albumArtURL) {
+        albumArt.src = status.albumArtURL;
+        albumArt.hidden = false;
+        nowPlaying.classList.remove("no-art");
+      } else {
+        albumArt.hidden = true;
+        nowPlaying.classList.add("no-art");
+      }
+
+      if (Number.isFinite(status.volume)) {
+        volumeSlider.value = status.volume;
+        volumeValue.textContent = status.volume;
+      }
+    }
+
+    async function refreshStatus() {
+      try {
+        const response = await fetch(statusURL());
+        updateStatus(await response.json());
+      } catch (_error) {
+        updateStatus({ ok: false, error: "Could not reach jukebox." });
+      }
+    }
+
+    async function postJSON(url, body) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      const payload = await response.json();
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.message || "Command failed.");
+      }
+      return payload;
+    }
+
+    function escapeHTML(value) {
+      return String(value || "").replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      })[char]);
+    }
+
+    function renderSongs(songs) {
+      songGrid.innerHTML = songs.map((song) => `
+        <button
+          type="button"
+          class="song-tile"
+          data-song-id="${escapeHTML(song.id)}"
+          style="--song-color: ${escapeHTML(song.color)}; --song-image: url('${escapeHTML(song.image_url)}')"
+        >
+          <span class="art-wrap">
+            <img class="song-art" src="${escapeHTML(song.image_url)}" alt="">
+            <span class="play-glyph">▶</span>
+          </span>
+          <span class="song-copy">
+            <span class="song-title">${escapeHTML(song.title)}</span>
+            <span class="song-artist">${escapeHTML(song.artist)}</span>
+            <span class="song-count">${escapeHTML(formatPlayCount(song.play_count))}</span>
+          </span>
+        </button>
+      `).join("");
+    }
+
+    function formatPlayCount(count) {
+      const plays = Number.isFinite(Number(count)) ? Number(count) : 0;
+      return `${plays} ${plays === 1 ? "play" : "plays"}`;
+    }
+
+    function updateTilePlayCount(song) {
+      if (!song || !song.id) {
+        return;
+      }
+      const button = songGrid.querySelector(`.song-tile[data-song-id="${CSS.escape(song.id)}"]`);
+      const count = button ? button.querySelector(".song-count") : null;
+      if (count) {
+        count.textContent = formatPlayCount(song.play_count);
+      }
+    }
+
+    async function refreshSongs({ quiet = true } = {}) {
+      try {
+        const response = await fetch("/api/songs");
+        const payload = await response.json();
+        if (!response.ok || !payload.ok) {
+          throw new Error(payload.message || "Could not load songs.");
+        }
+        renderSongs(payload.songs);
+      } catch (error) {
+        if (!quiet) {
+          showToast(error.message);
+        }
+      }
+    }
+
+    songGrid.addEventListener("click", async (event) => {
+      const button = event.target.closest(".song-tile");
+      if (!button) {
+        return;
+      }
+        button.disabled = true;
+        try {
+          const payload = await postJSON(`/api/play/${button.dataset.songId}`, { room: currentRoom() });
+          updateStatus(payload.status);
+          updateTilePlayCount(payload.song);
+          showToast(payload.message);
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          setTimeout(() => {
+            button.disabled = false;
+          }, 650);
+        }
+    });
+
+    document.querySelectorAll("[data-control]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        try {
+          const payload = await postJSON(`/api/control/${button.dataset.control}`, { room: currentRoom() });
+          updateStatus(payload.status);
+        } catch (error) {
+          showToast(error.message);
+        }
+      });
+    });
+
+    volumeSlider.addEventListener("input", () => {
+      volumeValue.textContent = volumeSlider.value;
+    });
+
+    volumeSlider.addEventListener("change", async () => {
+      try {
+        const payload = await postJSON("/api/volume", { room: currentRoom(), volume: volumeSlider.value });
+        updateStatus(payload.status);
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
+
+    roomSelect.addEventListener("change", () => {
+      localStorage.setItem(roomStorageKey, currentRoom());
+      roomSelectLabel.textContent = roomSelect.selectedOptions[0].textContent;
+      refreshStatus();
+    });
+
+    refreshStatus();
+    refreshSongs();
+    setInterval(refreshStatus, 15000);
+    setInterval(refreshSongs, 60000);
+  </script>
+</body>
+</html>
